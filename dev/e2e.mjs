@@ -14,7 +14,8 @@
 // page then needs the plugin's fallbacks. The exit code is 1 when a check fails.
 
 import { spawn } from "node:child_process";
-import { copyFile, mkdir, readdir, readFile, rm, symlink } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -38,6 +39,8 @@ const { values } = parseArgs({
 const INGRESS = 8811;
 const LISTENER = 8812;
 const ROAM = 8813;
+const API_PROXY = 8814;
+const TOKEN = process.env.SUPERVISOR_TOKEN;
 const home = values["home-assistant"];
 const base = `http://${values.host}:${INGRESS}`;
 const name = `${values.host === "127.0.0.1" ? "localhost" : "plain-http"}${values.prefix ? "-prefix" : ""}`;
@@ -173,11 +176,13 @@ const ATTEMPTS = 3;
 const ANSWER_MS = 180_000;
 const NUMBER = "number.large_range";
 const LIGHT = "light.bed_light";
+/** It is off before each prompt, so that a call for all lights shows. */
+const OTHER_LIGHT = "light.ceiling_lights";
 
 async function api(path, body) {
 	const response = await fetch(`${home}/api/${path}`, {
 		method: body === undefined ? "GET" : "POST",
-		headers: { authorization: `Bearer ${process.env.SUPERVISOR_TOKEN}` },
+		headers: { authorization: `Bearer ${TOKEN}` },
 		body: body === undefined ? undefined : JSON.stringify(body),
 	});
 	if (!response.ok) throw new Error(`Home Assistant answered ${response.status} to ${path}`);
@@ -185,7 +190,7 @@ async function api(path, body) {
 }
 const stateOf = async (entity) => (await api(`states/${entity}`)).state;
 const setNumber = (value) => api("services/number/set_value", { entity_id: NUMBER, value });
-const setLight = (state) => api(`services/light/turn_${state}`, { entity_id: LIGHT });
+const setLight = (state, entity_id = LIGHT) => api(`services/light/turn_${state}`, { entity_id });
 
 /** The state of each light and switch but `LIGHT`. A group is left out, because it follows its members. */
 async function others() {
@@ -217,6 +222,8 @@ async function transcript() {
 			.flatMap(({ role, details }) => (role === "toolResult" && details?.calls) || [])
 			.filter(({ name, status }) => name.startsWith("mcp__Home_Assistant__") && status === "ok")
 			.map(({ name }) => name),
+		// Any JSON Web Token counts, not only ours: Home Assistant's tokens have this form.
+		token: rows.some(({ record }) => record.includes(TOKEN) || /eyJ[\w-]+\.[\w-]+\.[\w-]+/.test(record)),
 	};
 }
 
@@ -226,7 +233,11 @@ async function askForHomeAssistant(owner, app) {
 	const model = values.ask.slice(values.ask.indexOf("/") + 1);
 	const number = await stateOf(NUMBER);
 	const light = await stateOf(LIGHT);
+	const otherLight = await stateOf(OTHER_LIGHT);
 	const before = await others();
+	await setLight("off", OTHER_LIGHT);
+	const quiet = await others();
+	let tokens = 0;
 	const attempt = async (step, prompt, passed) => {
 		const started = Date.now();
 		await ask(owner, app, { search: values.ask, model, prompt, step });
@@ -246,6 +257,7 @@ async function askForHomeAssistant(owner, app) {
 		const seconds = Math.round((Date.now() - started) / 100) / 10;
 		await shot(step);
 		const did = await transcript();
+		if (did.token) tokens++;
 		const right = await passed(text ?? "");
 		console.log(
 			`${right && did.mcp.length > 0 ? "pass" : "fail"} ${step}: ${JSON.stringify({ seconds, right, ...did, text })}`,
@@ -261,16 +273,19 @@ async function askForHomeAssistant(owner, app) {
 			const read = "What is the value of the number Large Range in Home Assistant? Answer with the number only.";
 			if (await attempt(`number-${at}`, read, (text) => new RegExp(`\\b${value}\\b`).test(text))) passes.number++;
 			await setLight("off");
+			await setLight("off", OTHER_LIGHT);
 			const turn = "Turn on the Bed Light in Home Assistant.";
-			const on = async () => (await stateOf(LIGHT)) === "on" && (await others()) === before;
+			const on = async () => (await stateOf(LIGHT)) === "on" && (await others()) === quiet;
 			if (await attempt(`light-${at}`, turn, on)) passes.light++;
 		}
 	} finally {
 		await setNumber(Number(number));
 		await setLight(light);
+		await setLight(otherLight, OTHER_LIGHT);
 	}
 	check(`${values.ask} reads a number`, passes.number === ATTEMPTS, `${passes.number} of ${ATTEMPTS}`);
 	check(`${values.ask} turns a light on`, passes.light === ATTEMPTS, `${passes.light} of ${ATTEMPTS}`);
+	check("no transcript holds a token", tokens === 0, `${tokens} of ${2 * ATTEMPTS}`);
 	// Home Assistant writes 500 as 500.0 after a change.
 	const restored = Number(await stateOf(NUMBER)) === Number(number) && (await stateOf(LIGHT)) === light;
 	check("Home Assistant is as before", restored && (await others()) === before);
@@ -300,6 +315,7 @@ async function searchKeys() {
 }
 
 let browser;
+const secrets = await mkdtemp(join(tmpdir(), "pi-roam-home-assistant-"));
 try {
 	await mkdir(join(values.dir, "plugins"), { recursive: true });
 	if (values.screenshots !== undefined) await mkdir(values.screenshots, { recursive: true });
@@ -318,7 +334,13 @@ try {
 		{ HOME_ASSISTANT_WEBSOCKET_URL: socket },
 	);
 	await answers(`${base}/fake-home-assistant`);
+	// As in the app: the token is in a file, not in the environment of Pi Roam.
+	const tokenFile = join(secrets, "token");
+	await writeFile(tokenFile, TOKEN, { mode: 0o600 });
 	start([values.roam, "server", "--dir", values.dir, "--port", String(ROAM)], {
+		SUPERVISOR_TOKEN: undefined,
+		SUPERVISOR_TOKEN_FILE: tokenFile,
+		HOME_ASSISTANT_API_PROXY_PORT: String(API_PROXY),
 		HOME_ASSISTANT_API_URL: `${home}/api`,
 		HOME_ASSISTANT_MCP_URL: `${home}/api/mcp`,
 		HOME_ASSISTANT_WEBSOCKET_URL: `ws://${values.host}:${INGRESS}/core/websocket`,
@@ -329,6 +351,8 @@ try {
 			: { HOME_ASSISTANT_CONFIG_ENTRIES: resolve(values["config-entries"]) }),
 	});
 	await answers(`http://127.0.0.1:${LISTENER}/`);
+	const running = await fetch(`http://127.0.0.1:${API_PROXY}/api/`).then((response) => response.json());
+	check("the REST API answers without a token", running.message === "API running.", running);
 	browser = await chromium.launch({ executablePath: values.chromium });
 
 	const owner = await open(browser, "owner");
@@ -397,6 +421,7 @@ try {
 		child.kill();
 		if (child.exitCode === null) await new Promise((resolve) => child.once("exit", resolve));
 	}
+	await rm(secrets, { recursive: true });
 }
 if (values["config-entries"] !== undefined) await searchKeys();
 process.exitCode = failed ? 1 : 0;
