@@ -32,7 +32,7 @@ export function serveMcp(host: FacetHost<PiRoamPrincipal>): void {
 				McpServerKind,
 				{
 					workspace: await things.pi({}, ctx),
-					// It names the tools: `mcp__home_assistant__…`.
+					// It names the tools: `mcp__Home_Assistant__…`.
 					name: "Home Assistant",
 					input: { transport: { kind: "http", url: mcpUrl() }, source: SOURCE },
 					by: { kind: "plugin", plugin: homeAssistantPlugin.name },

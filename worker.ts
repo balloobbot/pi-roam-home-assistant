@@ -10,7 +10,7 @@ import { apiUrl } from "./config.ts";
 import { homeAssistantPlugin } from "./plugin.ts";
 
 const instruction = () => `This Pi runs as a Home Assistant app. To control the home, prefer the tools of the \
-\`mcp__home_assistant\` namespace. For what they do not cover, call Home Assistant's REST API from a command on This \
+\`mcp__Home_Assistant\` namespace. For what they do not cover, call Home Assistant's REST API from a command on This \
 device. The token is in the environment. Never print it:
 curl -s -H "Authorization: Bearer $SUPERVISOR_TOKEN" ${apiUrl()}/states`;
 
