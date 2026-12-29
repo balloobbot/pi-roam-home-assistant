@@ -3,7 +3,7 @@
 	"name": "home-assistant",
 	"version": "0.1.0",
 	"title": "Home Assistant",
-	"description": "Runs Pi Roam as a Home Assistant app: ingress, Home Assistant's users, its MCP server and its API.",
+	"description": "Runs Pi Roam as a Home Assistant app: ingress, Home Assistant's users, its MCP server, its API and its AI keys.",
 	"icon": "home",
 	"requires": ["pi.sign-in", "pi.mcp"]
 }

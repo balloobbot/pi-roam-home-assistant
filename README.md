@@ -4,6 +4,7 @@ A [Pi Roam](https://github.com/earendil-works/pi) plugin. It lets Pi Roam run as
 
 - **Sign-in.** Home Assistant names the user of each request, so nobody needs a link or a token. The owner of Home Assistant is the owner of the Pi. Each other administrator is a person of their own, with the role Admin at Global. Users who are not administrators get no access. A user who loses their administrator rights loses their sign-ins.
 - **MCP.** The plugin adds one MCP server "Home Assistant" at Global. It is signed in with the token of the app. If you delete it, it returns at the next start.
+- **AI keys.** The plugin adds a model provider at Global for each AI integration of Home Assistant that keeps a key. See below.
 - **REST API.** The agents learn from their prompt how to call the API with `$SUPERVISOR_TOKEN`.
 - **Plain HTTP.** Browsers give some functions only to HTTPS pages. The plugin adds replacements for the ones that are missing: `crypto.subtle.digest` (SHA-256 only), `crypto.randomUUID`, `navigator.locks` (one page only) and `navigator.clipboard.writeText`.
 
@@ -21,10 +22,33 @@ The plugin reads the environment. A Home Assistant app needs none of the overrid
 | `HOME_ASSISTANT_API_URL` | `http://supervisor/core/api` |
 | `HOME_ASSISTANT_MCP_URL` | `http://supervisor/core/api/mcp` |
 | `HOME_ASSISTANT_WEBSOCKET_URL` | `ws://supervisor/core/websocket` |
+| `HOME_ASSISTANT_CONFIG_ENTRIES` | `/homeassistant/.storage/core.config_entries` |
 | `HOME_ASSISTANT_INGRESS_PORT` | `8099` |
 | `HOME_ASSISTANT_INGRESS_PEER` | `172.30.32.2`, the only address that may connect |
 
 The MCP server needs the integration "Model Context Protocol Server" in Home Assistant.
+
+## AI keys of Home Assistant
+
+| Integration | Provider in Pi | Models |
+| --- | --- | --- |
+| `openai_conversation` | OpenAI | Pi's list |
+| `anthropic` | Anthropic | Pi's list |
+| `google_generative_ai_conversation` | Google | Pi's list |
+| `open_router` | OpenRouter | Pi's list |
+| `ollama` | Ollama | the models that Home Assistant uses on that server |
+
+- Each provider has the title of its entry and "(Home Assistant)" in its name. Its Settings say that the key is from Home Assistant.
+- No API of Home Assistant gives the keys. The plugin reads them from the storage file of the config entries. This file is no stable interface. If it is missing or has an unknown form, there are no such providers, and the log says why.
+- The plugin reads the key from the file for each request. The key goes to the process of that session, in memory, for that request only. Pi stores no copy.
+- A new key takes effect at the next request. The plugin looks for added, disabled and removed entries every 10 seconds. No restart is necessary.
+- If you delete a provider in Pi, it returns at the next start. To remove it for good, disable or remove the entry in Home Assistant.
+- Pi's list is the one in the installed version of Pi Roam. It does not refresh between versions.
+- Until you choose a model in Session defaults, Pi Roam offers the first model of the list. With a Google key, this is an expensive Deep Research model. Choose a default first.
+- An Ollama address with `localhost` does not work, because the app has a network of its own. An address with a password in it is left out.
+- Agents run commands with access to Home Assistant's config folder. So an agent can read the file, and with it the keys.
+
+The plugin has its own kinds of model provider, as Pi Roam's Radius plugin does. The other way is a `models.json` entry with a command that prints the key. Such a provider has the fixed name "OpenAI", so nobody can tell where its key is from. It also permits one key for each integration, and the plugin must then write a file of the device policy.
 
 ## Development
 
@@ -36,4 +60,4 @@ npm run check
 npm test
 ```
 
-`dev/fake-ingress.mjs` stands in for Home Assistant's ingress. `dev/e2e.mjs` runs Pi Roam behind it and opens the page in a headless browser as the owner, as an administrator and as another user. Both need a Home Assistant for tests and a token of its owner in `SUPERVISOR_TOKEN`. The head of each file lists the options.
+`dev/fake-ingress.mjs` stands in for Home Assistant's ingress. `dev/e2e.mjs` runs Pi Roam behind it and opens the page in a headless browser as the owner, as an administrator and as another user. Both need a Home Assistant for tests and a token of its owner in `SUPERVISOR_TOKEN`. The head of each file lists the options. With `--config-entries`, `dev/e2e.mjs` also asks a model with the keys of a real storage file, and checks that Pi stores none of them.

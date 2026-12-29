@@ -1,0 +1,81 @@
+{
+	"version": 1,
+	"minor_version": 5,
+	"key": "core.config_entries",
+	"data": {
+		"entries": [
+			{ "entry_id": "sun", "domain": "sun", "title": "Sun", "disabled_by": null, "data": {} },
+			{
+				"entry_id": "openai",
+				"domain": "openai_conversation",
+				"title": "ChatGPT",
+				"disabled_by": null,
+				"data": { "api_key": "fake-openai" }
+			},
+			{
+				"entry_id": "openai-2",
+				"domain": "openai_conversation",
+				"title": "ChatGPT",
+				"disabled_by": null,
+				"data": { "api_key": "fake-openai-2" }
+			},
+			{
+				"entry_id": "openai-disabled",
+				"domain": "openai_conversation",
+				"title": "Off",
+				"disabled_by": "user",
+				"data": { "api_key": "fake-disabled" }
+			},
+			{
+				"entry_id": "anthropic",
+				"domain": "anthropic",
+				"title": "Claude",
+				"disabled_by": null,
+				"data": { "api_key": "fake-anthropic" }
+			},
+			{
+				"entry_id": "anthropic-no-key",
+				"domain": "anthropic",
+				"title": "Claude",
+				"disabled_by": null,
+				"data": { "api_key": "" }
+			},
+			{
+				"entry_id": "google",
+				"domain": "google_generative_ai_conversation",
+				"title": "Google Generative AI",
+				"disabled_by": null,
+				"data": { "api_key": "fake-google" }
+			},
+			{
+				"entry_id": "openrouter",
+				"domain": "open_router",
+				"title": "OpenRouter",
+				"disabled_by": null,
+				"data": { "api_key": "fake-openrouter" }
+			},
+			{
+				"entry_id": "ollama",
+				"domain": "ollama",
+				"title": "http://ollama.example:11434",
+				"disabled_by": null,
+				"data": { "url": "http://ollama.example:11434/" },
+				"subentries": [
+					{ "subentry_type": "conversation", "data": { "model": "qwen3:8b" } },
+					{ "subentry_type": "ai_task_data", "data": { "model": "qwen3:8b" } },
+					{ "subentry_type": "ai_task_data", "data": { "model": "gemma3" } }
+				]
+			},
+			{
+				"entry_id": "ollama-password",
+				"domain": "ollama",
+				"title": "Ollama",
+				"disabled_by": null,
+				"data": { "url": "http://user:fake-password@ollama.example" },
+				"subentries": [{ "data": { "model": "gemma3" } }]
+			},
+			{ "entry_id": "broken", "domain": "anthropic", "data": [] },
+			null
+		]
+	}
+}

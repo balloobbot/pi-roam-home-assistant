@@ -15,3 +15,7 @@ export const webSocketUrl = () => env("HOME_ASSISTANT_WEBSOCKET_URL", "ws://supe
 export const ingressPeer = () => env("HOME_ASSISTANT_INGRESS_PEER", "172.30.32.2");
 
 export const ingressPort = () => Number(env("HOME_ASSISTANT_INGRESS_PORT", "8099"));
+
+/** Home Assistant's file of config entries. The app maps Home Assistant's config folder at `/homeassistant`. */
+export const configEntriesPath = () =>
+	env("HOME_ASSISTANT_CONFIG_ENTRIES", "/homeassistant/.storage/core.config_entries");

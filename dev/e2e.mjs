@@ -2,13 +2,17 @@
 //
 //   SUPERVISOR_TOKEN=… node dev/e2e.mjs --roam <pi-roam.js> --dir <a folder for the Pi> --chromium <program>
 //       [--home-assistant http://127.0.0.1:8130] [--host 192.168.1.74] [--prefix] [--screenshots <folder>]
+//       [--config-entries <core.config_entries>]
+//
+// `--config-entries` names a storage file of Home Assistant with real keys. The owner then sends one short prompt to
+// each OpenAI and Google provider of the file, and the run searches everything Pi Roam wrote for the keys.
 //
 // The token is one of an owner of that Home Assistant. A `--host` that is not localhost has no secure context, so the
 // page then needs the plugin's fallbacks. The exit code is 1 when a check fails.
 
 import { spawn } from "node:child_process";
-import { mkdir, rm, symlink } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readdir, readFile, rm, symlink } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { chromium } from "playwright-core";
@@ -22,6 +26,7 @@ const { values } = parseArgs({
 		host: { type: "string", default: "127.0.0.1" },
 		prefix: { type: "boolean", default: false },
 		screenshots: { type: "string" },
+		"config-entries": { type: "string" },
 	},
 });
 const INGRESS = 8811;
@@ -38,11 +43,17 @@ function check(what, passed, detail) {
 }
 
 const children = [];
+/** What the programs printed: Pi Roam's log. */
+const output = [];
+/** What the pages got over their WebSocket. */
+const traffic = [];
 function start(args, env) {
 	const child = spawn(process.execPath, args, {
 		env: { ...process.env, ...env },
-		stdio: ["ignore", "ignore", "inherit"],
+		stdio: ["ignore", "pipe", "pipe"],
 	});
+	for (const stream of [child.stdout, child.stderr]) stream.on("data", (data) => output.push(data));
+	child.stderr.pipe(process.stderr);
 	children.push(child);
 }
 
@@ -86,6 +97,7 @@ async function open(browser, user) {
 	page.on("response", (response) => {
 		if (response.status() >= 400) problems.push(`${response.status()} ${response.url()}`);
 	});
+	page.on("websocket", (socket) => socket.on("framereceived", ({ payload }) => traffic.push(Buffer.from(payload))));
 	await page.goto(`${base}/fake-home-assistant?user=${user}`);
 	const frame = page.frames()[1];
 	const shown = (text) =>
@@ -103,6 +115,69 @@ async function open(browser, user) {
 			await page.screenshot({ path: join(values.screenshots, `${name}-${step}.png`) });
 	};
 	return { page, frame, problems, shown, shot };
+}
+
+const PROMPT = "What is 6 times 7? Answer with the number only.";
+/** A cheap model for each integration. */
+const CHEAP = {
+	openai_conversation: "gpt-5.4-nano",
+	google_generative_ai_conversation: "gemini-3.1-flash-lite",
+};
+
+const configEntries = async () => JSON.parse(await readFile(values["config-entries"], "utf8")).data.entries;
+
+/** Opens the Settings of the providers with Home Assistant's keys, and sends one prompt to each. */
+async function askWithHomeAssistantKeys({ page, frame, shown, shot }, app) {
+	const entries = (await configEntries()).filter(({ domain }) => domain in CHEAP);
+	await frame.getByText("Model provider", { exact: true }).first().click();
+	for (const { domain, title } of entries) {
+		const model = CHEAP[domain];
+		const provider = `${title} (Home Assistant)`;
+		await frame.getByText(provider, { exact: true }).first().click();
+		check(`${provider}: Settings names Home Assistant`, await shown("Key from Home Assistant"));
+		await shot(`${domain}-settings`);
+		await frame.goto(`${base}${app}-/coding?app=pi.coding.app`);
+		await frame.locator("[data-providers-model-trigger]").first().click();
+		await page.keyboard.type(model);
+		await shot(`${domain}-models`);
+		await frame.locator(`[data-providers-model="${model}"]`).first().click();
+		await frame.getByRole("textbox").first().click();
+		await page.keyboard.type(PROMPT);
+		await page.keyboard.press("Enter");
+		const answered = await frame
+			.getByText("42", { exact: true })
+			.first()
+			.waitFor({ timeout: 60_000 })
+			.then(
+				() => true,
+				() => false,
+			);
+		check(`${provider}: ${model} answers`, answered);
+		await shot(`${domain}-answer`);
+	}
+}
+
+/** Searches what Pi Roam wrote, printed and sent to the browser for the keys. It prints only counts. */
+async function searchKeys() {
+	const keys = (await configEntries()).flatMap(({ data }) => data?.api_key || []);
+	const found = { files: 0, prompt: 0, keysInFiles: 0, keysInLog: 0, keysInTraffic: 0 };
+	const holds = (bytes) => keys.some((key) => bytes.includes(key));
+	for (const folder of [values.dir, values.screenshots].filter((folder) => folder !== undefined))
+		for (const entry of await readdir(folder, { recursive: true, withFileTypes: true })) {
+			// Not the link to this plugin.
+			if (!entry.isFile()) continue;
+			const bytes = await readFile(join(entry.parentPath, entry.name));
+			found.files++;
+			if (bytes.includes(PROMPT)) found.prompt++;
+			if (holds(bytes)) found.keysInFiles++;
+		}
+	if (holds(Buffer.concat(output))) found.keysInLog++;
+	if (holds(Buffer.concat(traffic))) found.keysInTraffic++;
+	// The prompt shows that the search can read what a session stores and what a page gets.
+	const { prompt, keysInFiles, keysInLog, keysInTraffic } = found;
+	const readable = prompt > 0 && Buffer.concat(traffic).includes(PROMPT);
+	const clean = keys.length > 0 && readable && keysInFiles + keysInLog + keysInTraffic === 0;
+	check(`none of the ${keys.length} keys is in what Pi Roam wrote, printed or sent to the browser`, clean, found);
 }
 
 let browser;
@@ -129,6 +204,9 @@ try {
 		HOME_ASSISTANT_WEBSOCKET_URL: `ws://${values.host}:${INGRESS}/core/websocket`,
 		HOME_ASSISTANT_INGRESS_PEER: "127.0.0.1",
 		HOME_ASSISTANT_INGRESS_PORT: String(LISTENER),
+		...(values["config-entries"] === undefined
+			? {}
+			: { HOME_ASSISTANT_CONFIG_ENTRIES: resolve(values["config-entries"]) }),
 	});
 	await answers(`http://127.0.0.1:${LISTENER}/`);
 	browser = await chromium.launch({ executablePath: values.chromium });
@@ -148,6 +226,7 @@ try {
 		await owner.frame.getByText("Home Assistant", { exact: true }).first().click();
 		check("the MCP server is connected", await owner.shown(/Connected · \d+ tools/));
 		await owner.shot("owner-mcp");
+		if (values["config-entries"] !== undefined) await askWithHomeAssistantKeys(owner, app);
 	}
 	const secure = await owner.frame.evaluate(() => isSecureContext);
 	// The page's own calls: read before the next check adds one.
@@ -198,4 +277,5 @@ try {
 		if (child.exitCode === null) await new Promise((resolve) => child.once("exit", resolve));
 	}
 }
+if (values["config-entries"] !== undefined) await searchKeys();
 process.exitCode = failed ? 1 : 0;
