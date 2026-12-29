@@ -38,6 +38,7 @@ before(async () => {
 	process.env.HOME_ASSISTANT_MCP_URL = "http://127.0.0.1:9/";
 	process.env.HOME_ASSISTANT_INGRESS_PEER = "127.0.0.1";
 	process.env.HOME_ASSISTANT_INGRESS_PORT = String(port);
+	process.env.HOME_ASSISTANT_API_PROXY_PORT = "0";
 	// Pi Roam refuses its own `v1/server/*` files when it lies in the plugin's node_modules. A Pi lies elsewhere.
 	plugin = await mkdtemp(join(tmpdir(), "pi-roam-home-assistant-"));
 	await cp(ROOT, plugin, {

@@ -38,6 +38,7 @@ before(async () => {
 	process.env.HOME_ASSISTANT_CONFIG_ENTRIES = storage;
 	// Any free port: nothing here uses ingress.
 	process.env.HOME_ASSISTANT_INGRESS_PORT = "0";
+	process.env.HOME_ASSISTANT_API_PROXY_PORT = "0";
 	const plugin = join(folder, "plugin");
 	// Pi Roam refuses its own `v1/server/*` files when it lies in the plugin's node_modules. A Pi lies elsewhere.
 	await cp(fileURLToPath(new URL("../", import.meta.url)), plugin, {

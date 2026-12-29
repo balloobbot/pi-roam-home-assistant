@@ -127,9 +127,12 @@ function entranceOf(incoming: IncomingMessage): Entrance | undefined {
 
 const HOP_BY_HOP: ReadonlySet<string> = new Set(["connection", "keep-alive", "transfer-encoding"]);
 
-/** `raw` (Node's flat list of names and values) without the headers of one connection. */
-function endToEnd(raw: readonly string[]): string[] {
-	return raw.filter((_, i) => !HOP_BY_HOP.has(raw[i - (i % 2)]!.toLowerCase()));
+/** `raw` (Node's flat list of names and values) without the headers of one connection and those that `also` names. */
+export function endToEnd(raw: readonly string[], also: readonly string[] = []): string[] {
+	return raw.filter((_, i) => {
+		const name = raw[i - (i % 2)]!.toLowerCase();
+		return !HOP_BY_HOP.has(name) && !also.includes(name);
+	});
 }
 
 /** The status line and `headers` of `answer`, as they go on the wire. */

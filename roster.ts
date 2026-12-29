@@ -67,7 +67,7 @@ export class Roster {
 
 	async #read(): Promise<void> {
 		const token = supervisorToken();
-		if (token === undefined) throw new Error("SUPERVISOR_TOKEN is not set");
+		if (token === undefined) throw new Error("SUPERVISOR_TOKEN_FILE and SUPERVISOR_TOKEN give no token");
 		const users = await readUsers(webSocketUrl(), token);
 		await this.#apply(users.filter((user) => user.admin && !user.owner));
 		this.#users = new Map(users.map((user) => [user.id, user]));
