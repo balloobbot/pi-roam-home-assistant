@@ -39,7 +39,7 @@ The MCP server needs the integration "Model Context Protocol Server" in Home Ass
 | `ollama` | Ollama | the models that Home Assistant uses on that server |
 
 - Each provider has the title of its entry and "(Home Assistant)" in its name. Its Settings say that the key is from Home Assistant.
-- No API of Home Assistant gives the keys. The plugin reads them from the storage file of the config entries. This file is no stable interface. If it is missing or has an unknown form, there are no such providers, and the log says why.
+- No API of Home Assistant gives the keys. The plugin reads them from the storage file of the config entries. If the file is missing or has an unknown form, there are no such providers, and the log says why. An entry with an unknown form gives no provider.
 - The plugin reads the key from the file for each request. The key goes to the process of that session, in memory, for that request only. Pi stores no copy.
 - A new key takes effect at the next request. The plugin looks for added, disabled and removed entries every 10 seconds. No restart is necessary.
 - If you delete a provider in Pi, it returns at the next start. To remove it for good, disable or remove the entry in Home Assistant.
@@ -61,3 +61,7 @@ npm test
 ```
 
 `dev/fake-ingress.mjs` stands in for Home Assistant's ingress. `dev/e2e.mjs` runs Pi Roam behind it and opens the page in a headless browser as the owner, as an administrator and as another user. Both need a Home Assistant for tests and a token of its owner in `SUPERVISOR_TOKEN`. The head of each file lists the options. With `--config-entries`, `dev/e2e.mjs` also asks a model with the keys of a real storage file, and checks that Pi stores none of them.
+
+To test the tools with a model of your own server, without cost, copy `dev/models.orin.example.json` and set the address, the model and the path of the key file.
+Then run `dev/e2e.mjs` with `--models <your copy> --ask <provider>/<model>`. The model must read a number from Home Assistant and turn a light on, three times each.
+The test changes `number.large_range` and `light.bed_light` of Home Assistant's demo integration, and restores them.

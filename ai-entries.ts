@@ -1,5 +1,5 @@
 // Home Assistant's config entries of AI integrations, read from its storage file. No API of Home Assistant gives the
-// keys. The file is no stable interface, so an entry of an unknown shape is left out.
+// keys. An entry of an unknown shape is left out.
 
 /** Pi's provider for each integration that keeps a plain key or address in its config entry. */
 const PROVIDERS = {

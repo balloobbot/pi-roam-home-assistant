@@ -2,17 +2,21 @@
 //
 //   SUPERVISOR_TOKEN=… node dev/e2e.mjs --roam <pi-roam.js> --dir <a folder for the Pi> --chromium <program>
 //       [--home-assistant http://127.0.0.1:8130] [--host 192.168.1.74] [--prefix] [--screenshots <folder>]
-//       [--config-entries <core.config_entries>]
+//       [--config-entries <core.config_entries>] [--models <models.json> --ask <provider>/<model>]
 //
 // `--config-entries` names a storage file of Home Assistant with real keys. The owner then sends one short prompt to
 // each OpenAI and Google provider of the file, and the run searches everything Pi Roam wrote for the keys.
+//
+// `--models` puts a models.json in the Pi's folder. `--ask` names a model of it, which must then use Home Assistant: read
+// a number and turn a light on, `ATTEMPTS` times each, in a new session each time. Home Assistant needs its demo entities.
 //
 // The token is one of an owner of that Home Assistant. A `--host` that is not localhost has no secure context, so the
 // page then needs the plugin's fallbacks. The exit code is 1 when a check fails.
 
 import { spawn } from "node:child_process";
-import { mkdir, readdir, readFile, rm, symlink } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rm, symlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { chromium } from "playwright-core";
@@ -27,6 +31,8 @@ const { values } = parseArgs({
 		prefix: { type: "boolean", default: false },
 		screenshots: { type: "string" },
 		"config-entries": { type: "string" },
+		models: { type: "string" },
+		ask: { type: "string" },
 	},
 });
 const INGRESS = 8811;
@@ -126,8 +132,21 @@ const CHEAP = {
 
 const configEntries = async () => JSON.parse(await readFile(values["config-entries"], "utf8")).data.entries;
 
+/** Starts a session with `model`, as the picker finds it by `search`, and sends `prompt`. */
+async function ask({ page, frame, shot }, app, { search, model, prompt, step }) {
+	await frame.goto(`${base}${app}-/coding?app=pi.coding.app`);
+	await frame.locator("[data-providers-model-trigger]").first().click();
+	await page.keyboard.type(search);
+	await shot(`${step}-models`);
+	await frame.locator(`[data-providers-model="${model}"]`).first().click();
+	await frame.getByRole("textbox").first().click();
+	await page.keyboard.type(prompt);
+	await page.keyboard.press("Enter");
+}
+
 /** Opens the Settings of the providers with Home Assistant's keys, and sends one prompt to each. */
-async function askWithHomeAssistantKeys({ page, frame, shown, shot }, app) {
+async function askWithHomeAssistantKeys(owner, app) {
+	const { frame, shown, shot } = owner;
 	const entries = (await configEntries()).filter(({ domain }) => domain in CHEAP);
 	await frame.getByText("Model provider", { exact: true }).first().click();
 	for (const { domain, title } of entries) {
@@ -136,14 +155,7 @@ async function askWithHomeAssistantKeys({ page, frame, shown, shot }, app) {
 		await frame.getByText(provider, { exact: true }).first().click();
 		check(`${provider}: Settings names Home Assistant`, await shown("Key from Home Assistant"));
 		await shot(`${domain}-settings`);
-		await frame.goto(`${base}${app}-/coding?app=pi.coding.app`);
-		await frame.locator("[data-providers-model-trigger]").first().click();
-		await page.keyboard.type(model);
-		await shot(`${domain}-models`);
-		await frame.locator(`[data-providers-model="${model}"]`).first().click();
-		await frame.getByRole("textbox").first().click();
-		await page.keyboard.type(PROMPT);
-		await page.keyboard.press("Enter");
+		await ask(owner, app, { search: model, model, prompt: PROMPT, step: domain });
 		const answered = await frame
 			.getByText("42", { exact: true })
 			.first()
@@ -155,6 +167,108 @@ async function askWithHomeAssistantKeys({ page, frame, shown, shot }, app) {
 		check(`${provider}: ${model} answers`, answered);
 		await shot(`${domain}-answer`);
 	}
+}
+
+const ATTEMPTS = 3;
+const ANSWER_MS = 180_000;
+const NUMBER = "number.large_range";
+const LIGHT = "light.bed_light";
+
+async function api(path, body) {
+	const response = await fetch(`${home}/api/${path}`, {
+		method: body === undefined ? "GET" : "POST",
+		headers: { authorization: `Bearer ${process.env.SUPERVISOR_TOKEN}` },
+		body: body === undefined ? undefined : JSON.stringify(body),
+	});
+	if (!response.ok) throw new Error(`Home Assistant answered ${response.status} to ${path}`);
+	return response.json();
+}
+const stateOf = async (entity) => (await api(`states/${entity}`)).state;
+const setNumber = (value) => api("services/number/set_value", { entity_id: NUMBER, value });
+const setLight = (state) => api(`services/light/turn_${state}`, { entity_id: LIGHT });
+
+/** The state of each light and switch but `LIGHT`. A group is left out, because it follows its members. */
+async function others() {
+	const states = (await api("states")).filter(
+		({ entity_id, attributes }) =>
+			/^(light|switch)\./.test(entity_id) && entity_id !== LIGHT && attributes.entity_id === undefined,
+	);
+	return JSON.stringify(states.map(({ entity_id, state }) => [entity_id, state]).sort());
+}
+
+/** What the agent of the newest session did, from the store of its worker: its tool calls and their errors. */
+async function transcript() {
+	const workers = join(values.dir, "workers");
+	// The names are version 7 UUIDs, so they sort by time.
+	const session = (await readdir(workers)).sort().at(-1);
+	const store = new DatabaseSync(join(workers, session, "store.sqlite"), { readOnly: true });
+	const rows = store.prepare('SELECT record FROM "pi.harness.durable:entries" ORDER BY id').all();
+	store.close();
+	const messages = rows.flatMap(({ record }) => JSON.parse(record).model ?? []);
+	const calls = messages
+		.filter(({ role }) => role === "assistant")
+		.flatMap(({ content }) => content.filter(({ type }) => type === "toolCall"));
+	return {
+		session,
+		requests: messages.filter(({ role }) => role === "assistant").length,
+		calls: calls.length,
+		failedCalls: messages.filter(({ role, isError }) => role === "toolResult" && isError).length,
+		mcp: calls.some((call) => JSON.stringify(call.arguments).includes("mcp__Home_Assistant__")),
+	};
+}
+
+/** Asks the model of `--ask` to use Home Assistant. An attempt passes only when the agent used the MCP server. */
+async function askForHomeAssistant(owner, app) {
+	const { frame, shot } = owner;
+	const model = values.ask.slice(values.ask.indexOf("/") + 1);
+	const number = await stateOf(NUMBER);
+	const light = await stateOf(LIGHT);
+	const before = await others();
+	const attempt = async (step, prompt, passed) => {
+		const started = Date.now();
+		await ask(owner, app, { search: values.ask, model, prompt, step });
+		const final = frame.locator('[data-transcript-answer="final"]').first();
+		const text = await final.waitFor({ timeout: ANSWER_MS }).then(
+			async () => {
+				await frame.locator("[data-composer-stop]").waitFor({ state: "hidden", timeout: ANSWER_MS });
+				return final.innerText();
+			},
+			// An agent that still works could change Home Assistant after the restore.
+			async () =>
+				void (await frame
+					.locator("[data-composer-stop]")
+					.click({ timeout: 1000 })
+					.catch(() => {})),
+		);
+		const seconds = Math.round((Date.now() - started) / 100) / 10;
+		await shot(step);
+		const did = await transcript();
+		const right = await passed(text ?? "");
+		console.log(`${right && did.mcp ? "pass" : "fail"} ${step}: ${JSON.stringify({ seconds, right, ...did, text })}`);
+		return right && did.mcp;
+	};
+	const passes = { number: 0, light: 0 };
+	try {
+		for (let at = 1; at <= ATTEMPTS; at++) {
+			// A new value each time, so that no guess is right.
+			const value = 100 + Math.floor(Math.random() * 900);
+			await setNumber(value);
+			const read = "What is the value of the number Large Range in Home Assistant? Answer with the number only.";
+			if (await attempt(`number-${at}`, read, (text) => new RegExp(`\\b${value}\\b`).test(text))) passes.number++;
+			await setLight("off");
+			const turn = "Turn on the Bed Light in Home Assistant.";
+			const on = async () => (await stateOf(LIGHT)) === "on" && (await others()) === before;
+			if (await attempt(`light-${at}`, turn, on)) passes.light++;
+		}
+	} finally {
+		await setNumber(Number(number));
+		await setLight(light);
+	}
+	check(`${values.ask} reads a number`, passes.number === ATTEMPTS, `${passes.number} of ${ATTEMPTS}`);
+	check(`${values.ask} turns a light on`, passes.light === ATTEMPTS, `${passes.light} of ${ATTEMPTS}`);
+	// Home Assistant writes 500 as 500.0 after a change.
+	const restored = Number(await stateOf(NUMBER)) === Number(number) && (await stateOf(LIGHT)) === light;
+	check("Home Assistant is as before", restored && (await others()) === before);
 }
 
 /** Searches what Pi Roam wrote, printed and sent to the browser for the keys. It prints only counts. */
@@ -187,6 +301,7 @@ try {
 	const link = join(values.dir, "plugins/home-assistant");
 	await rm(link, { force: true });
 	await symlink(fileURLToPath(new URL("..", import.meta.url)), link);
+	if (values.models !== undefined) await copyFile(values.models, join(values.dir, "models.json"));
 
 	const socket = `${home.replace("http", "ws")}/api/websocket`;
 	const prefix = values.prefix ? ["--prefix"] : [];
@@ -227,6 +342,7 @@ try {
 		check("the MCP server is connected", await owner.shown(/Connected · \d+ tools/));
 		await owner.shot("owner-mcp");
 		if (values["config-entries"] !== undefined) await askWithHomeAssistantKeys(owner, app);
+		if (values.ask !== undefined) await askForHomeAssistant(owner, app);
 	}
 	const secure = await owner.frame.evaluate(() => isSecureContext);
 	// The page's own calls: read before the next check adds one.

@@ -1,0 +1,17 @@
+{
+	"providers": {
+		"Orin": {
+			"baseUrl": "https://orin.dragon-cirius.ts.net/local-ai/qwen3.6-35b-a3b/v1",
+			"api": "openai-completions",
+			"apiKey": "!cat /absolute/path/of/the/key/file",
+			"models": [
+				{
+					"id": "qwen3.6-35b-a3b-fast",
+					"name": "Qwen 3.6 35B on Orin",
+					"contextWindow": 262144,
+					"maxTokens": 16384
+				}
+			]
+		}
+	}
+}
