@@ -196,7 +196,7 @@ async function others() {
 	return JSON.stringify(states.map(({ entity_id, state }) => [entity_id, state]).sort());
 }
 
-/** What the agent of the newest session did, from the store of its worker: its tool calls and their errors. */
+/** What the agent of the newest session did, from the store of its worker. `mcp` has the MCP tools that its scripts called. */
 async function transcript() {
 	const workers = join(values.dir, "workers");
 	// The names are version 7 UUIDs, so they sort by time.
@@ -213,7 +213,10 @@ async function transcript() {
 		requests: messages.filter(({ role }) => role === "assistant").length,
 		calls: calls.length,
 		failedCalls: messages.filter(({ role, isError }) => role === "toolResult" && isError).length,
-		mcp: calls.some((call) => JSON.stringify(call.arguments).includes("mcp__Home_Assistant__")),
+		mcp: messages
+			.flatMap(({ role, details }) => (role === "toolResult" && details?.calls) || [])
+			.filter(({ name, status }) => name.startsWith("mcp__Home_Assistant__") && status === "ok")
+			.map(({ name }) => name),
 	};
 }
 
@@ -244,8 +247,10 @@ async function askForHomeAssistant(owner, app) {
 		await shot(step);
 		const did = await transcript();
 		const right = await passed(text ?? "");
-		console.log(`${right && did.mcp ? "pass" : "fail"} ${step}: ${JSON.stringify({ seconds, right, ...did, text })}`);
-		return right && did.mcp;
+		console.log(
+			`${right && did.mcp.length > 0 ? "pass" : "fail"} ${step}: ${JSON.stringify({ seconds, right, ...did, text })}`,
+		);
+		return right && did.mcp.length > 0;
 	};
 	const passes = { number: 0, light: 0 };
 	try {
