@@ -8,12 +8,14 @@
 				{
 					"id": "qwen3.6-35b-a3b-fast",
 					"name": "Qwen 3.6 35B on Orin, fast",
+					"reasoning": true,
 					"contextWindow": 262144,
 					"maxTokens": 16384
 				},
 				{
 					"id": "qwen3.6-35b-a3b",
 					"name": "Qwen 3.6 35B on Orin, llama.cpp",
+					"reasoning": true,
 					"contextWindow": 262144,
 					"maxTokens": 16384
 				}
